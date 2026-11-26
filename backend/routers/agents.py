@@ -36,12 +36,29 @@ router = APIRouter(
 class RunAgentRequest(BaseModel):
     task: str = Field(..., min_length=1, description="Task prompt for the agent to execute.")
     top_k_rag: int = Field(default=2, ge=1, le=10, description="Top K RAG context chunks to inject.")
+    provider: Optional[str] = Field(default="auto", description="LLM provider: 'auto' (Supervisor chooses), 'groq', or 'nemotron'.")
 
 
 class SupervisorRunRequest(BaseModel):
     task: str = Field(..., min_length=1, description="Task prompt for the supervisor to orchestrate.")
     session_id: Optional[str] = Field(default=None, description="Optional session ID for tracing.")
     history: Optional[List[Dict[str, Any]]] = Field(default=None, description="Recent conversation turns.")
+    provider: Optional[str] = Field(default="auto", description="LLM provider: 'auto' (Supervisor chooses), 'groq', or 'nemotron'.")
+
+
+def _build_supervisor(provider: Optional[str] = None):
+    """Instantiate Supervisor with either manual provider lock or automatic tier routing."""
+    from backend.supervisor.supervisor import Supervisor
+    from backend.llm.router import ResilientLLMProvider
+
+    choice = (provider or "auto").strip().lower()
+    if choice in ("groq", "nemotron"):
+        router_llm = ResilientLLMProvider(
+            active_provider=choice,
+            fallback_chain=[choice],
+        )
+        return Supervisor(llm_provider=router_llm, use_tier_routing=False)
+    return Supervisor()
 
 
 class FromTemplateRequest(BaseModel):
@@ -163,9 +180,10 @@ async def get_agent_spec(name: str) -> Dict[str, Any]:
 @router.post("/supervisor", summary="Run task via Supervisor orchestrator")
 def run_supervisor(req: SupervisorRunRequest) -> Dict[str, Any]:
     try:
-        from backend.supervisor.supervisor import Supervisor
-        sup = Supervisor()
-        return sup.execute(user_prompt=req.task, session_id=req.session_id, history=req.history)
+        sup = _build_supervisor(req.provider)
+        result = sup.execute(user_prompt=req.task, session_id=req.session_id, history=req.history)
+        result["selected_provider"] = (req.provider or "auto").lower()
+        return result
     except Exception as e:
         return {
             "task": req.task,
@@ -185,13 +203,11 @@ def run_agent(name: str, req: RunAgentRequest) -> Dict[str, Any]:
         clean_name = name.strip().lower()
 
         if clean_name in ("supervisor", "auto"):
-            from backend.supervisor.supervisor import Supervisor
-            sup = Supervisor()
+            sup = _build_supervisor(req.provider)
             return sup.execute(user_prompt=req.task)
 
         clean_alias = clean_name.replace("_agent", "")
-        from backend.supervisor.supervisor import Supervisor
-        sup = Supervisor()
+        sup = _build_supervisor(req.provider)
         if clean_alias in sup.agent_registry:
             agent = sup.agent_registry[clean_alias]
             return agent.run(user_prompt=req.task, top_k_rag=req.top_k_rag)

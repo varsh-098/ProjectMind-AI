@@ -83,12 +83,24 @@ class ReviewAgent(BaseAgent):
             max_turns=max_turns,
         )
 
-    def run(self, user_prompt: str, rag_index: Optional[ProjectRAGIndex] = None) -> Dict[str, Any]:
+    def run(
+        self,
+        user_prompt: str,
+        rag_index: Optional[ProjectRAGIndex] = None,
+        top_k_rag: int = 2,
+        tier: Optional[str] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
         """
         Execute review tasks. If the LLM is unconfigured, falls back to
         static AST safety inspection on project files.
         """
-        result = super().run(user_prompt=user_prompt, rag_index=rag_index)
+        result = super().run(
+            user_prompt=user_prompt,
+            rag_index=rag_index,
+            top_k_rag=top_k_rag,
+            tier=tier,
+        )
         if not result.get("success") and any(k in user_prompt.lower() for k in ["audit", "security", "ast", "session"]):
             try:
                 from backend.security.ast_validator import CodeSecurityValidator

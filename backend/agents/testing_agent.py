@@ -67,12 +67,24 @@ class TestingAgent(BaseAgent):
             max_turns=max_turns,
         )
 
-    def run(self, user_prompt: str, rag_index: Optional[ProjectRAGIndex] = None) -> Dict[str, Any]:
+    def run(
+        self,
+        user_prompt: str,
+        rag_index: Optional[ProjectRAGIndex] = None,
+        top_k_rag: int = 2,
+        tier: Optional[str] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
         """
         Execute testing tasks. If the LLM provider is offline or unconfigured,
         falls back to directly invoking the test suite via the run_tests tool.
         """
-        result = super().run(user_prompt=user_prompt, rag_index=rag_index)
+        result = super().run(
+            user_prompt=user_prompt,
+            rag_index=rag_index,
+            top_k_rag=top_k_rag,
+            tier=tier,
+        )
         if not result.get("success") and any(k in user_prompt.lower() for k in ["run test", "unit test", "test suite", "pass rate"]):
             report = self.execute_and_report("tests")
             summary_text = (

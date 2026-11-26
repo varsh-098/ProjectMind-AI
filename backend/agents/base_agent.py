@@ -223,14 +223,35 @@ class BaseAgent:
             if len(raw_result) > 1500:
                 raw_result = raw_result[:1500] + "\n... [truncated for token efficiency]"
 
+            final_turn_hint = (
+                "\n\nFINAL TURN: Do NOT output any JSON tool call. Provide your complete final answer now."
+                if turn == self.max_turns
+                else " Either call another tool or provide your final response."
+            )
+
             current_input = (
                 f"Original Task: {user_prompt}\n\n"
                 f"Tool '{tool_name}' executed with arguments {json.dumps(tool_args)}.\n"
                 f"Result:\n{raw_result}\n\n"
-                f"Now continue fulfilling the user task: \"{user_prompt}\". Either call another tool or provide your final response."
+                f"Now continue fulfilling the user task: \"{user_prompt}\".{final_turn_hint}"
             )
 
-        # Max turns reached
+        # Max turns reached: synthesize a clean summary from gathered tool results if available
+        if steps:
+            last_tool = steps[-1]
+            return {
+                "agent": self.name,
+                "task": user_prompt,
+                "turns_executed": self.max_turns,
+                "steps": steps,
+                "final_response": (
+                    f"Completed {len(steps)} tool step(s) for \"{user_prompt}\".\n\n"
+                    f"Latest result from `{last_tool.get('tool')}`:\n"
+                    f"```json\n{json.dumps(last_tool.get('result'), indent=2)[:1500]}\n```"
+                ),
+                "success": True,
+            }
+
         return {
             "agent": self.name,
             "task": user_prompt,

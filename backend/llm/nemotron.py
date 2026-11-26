@@ -92,114 +92,76 @@ class NemotronProvider(BaseLLMProvider):
         # This is the same path OpenAI uses.
         self.chat_url = f"{self.base_url}/v1/chat/completions"
 
-    async def chat(
+    def _build_payload(
         self,
         message: str,
         system_instruction: str | None = None,
-    ) -> str:
-        """
-        Send a message to Nemotron via llama-server and return the response.
-        """
-        sys_prompt = system_instruction or (
-            "You are ProjectMind AI, a helpful and knowledgeable "
-            "AI development assistant. Provide clear, concise, "
-            "and accurate responses."
-        )
-
-        request_body = {
-            "model": self.model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": sys_prompt,
-                },
-                {
-                    "role": "user",
-                    "content": message,
-                },
-            ],
-            "temperature": 0.7,
-        }
-
-        # -------------------------------------------------------
-        # Send the request
-        # -------------------------------------------------------
-        # async with httpx.AsyncClient() creates a temporary HTTP client.
-        #
-        # Why `async with` and not just `httpx.post(...)`?
-        #   `async with` ensures the connection is properly closed
-        #   even if an error occurs. This is called a "context manager"
-        #   — it handles setup and cleanup automatically.
-        #
-        # timeout: How long to wait for llama-server.
-        #   Local inference on a 4B model can take 10-60 seconds
-        #   depending on the input length and your GPU.
-        # -------------------------------------------------------
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            response = await client.post(
-                url=self.chat_url,
-                json=request_body,
-            )
-
-            # raise_for_status() throws an exception if the status
-            # code is 4xx or 5xx. Without this, httpx silently gives
-            # you the error response body and you'd have to check
-            # the status code manually.
-            response.raise_for_status()
-
-            # Parse JSON response
-            data = response.json()
-
-        # -------------------------------------------------------
-        # Extract the generated text
-        # -------------------------------------------------------
-        # OpenAI format: data["choices"][0]["message"]["content"]
-        #
-        # We use .get() with checks rather than direct indexing
-        # so we get a clear error message instead of a cryptic
-        # KeyError if the format is unexpected.
-        # -------------------------------------------------------
-        choices = data.get("choices")
-        if not choices:
-            raise ValueError(
-                f"Nemotron response has no 'choices'. Raw response: {data}"
-            )
-
-        content = choices[0].get("message", {}).get("content")
-        if content is None:
-            raise ValueError(
-                f"Nemotron response has no 'content'. Raw response: {data}"
-            )
-
-        return content
-
-    def chat_sync(
-        self,
-        message: str,
-        system_instruction: str | None = None,
-    ) -> str:
-        """Synchronously send a message to Nemotron via llama-server."""
+    ) -> dict[str, Any]:
+        """Build the OpenAI-compatible payload with fast non-thinking defaults for local inference."""
         sys_prompt = system_instruction or (
             "You are ProjectMind AI, an intelligent coding and research assistant. "
             "You help developers understand codebases, write clean code, and debug issues. "
             "You are direct, concise, and technically precise. Prefer clear code examples "
             "and accurate responses."
         )
-
-        request_body = {
+        return {
             "model": self.model,
             "messages": [
-                {
-                    "role": "system",
-                    "content": sys_prompt,
-                },
-                {
-                    "role": "user",
-                    "content": message,
-                },
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": message},
             ],
-            "temperature": 0.7,
+            "temperature": 0.4,
+            "max_tokens": 1024,
+            "chat_template_kwargs": {"enable_thinking": False},
         }
+
+    def _extract_content(self, data: dict[str, Any]) -> str:
+        """Extract assistant text from llama-server JSON response."""
+        choices = data.get("choices")
+        if not choices:
+            raise ValueError(
+                f"Nemotron response has no 'choices'. Raw response: {data}"
+            )
+
+        msg = choices[0].get("message", {})
+        content = msg.get("content")
+        if content is None or (isinstance(content, str) and not content.strip()):
+            content = msg.get("reasoning_content")
+        if content is None:
+            raise ValueError(
+                f"Nemotron response has no 'content'. Raw response: {data}"
+            )
+        return content
+
+    async def chat(
+        self,
+        message: str,
+        system_instruction: str | None = None,
+        **kwargs: Any,
+    ) -> str:
+        """
+        Send a message to Nemotron via llama-server and return the response.
+        """
+        request_body = self._build_payload(message, system_instruction)
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            response = await client.post(
+                url=self.chat_url,
+                json=request_body,
+            )
+            response.raise_for_status()
+            data = response.json()
+
+        return self._extract_content(data)
+
+    def chat_sync(
+        self,
+        message: str,
+        system_instruction: str | None = None,
+        **kwargs: Any,
+    ) -> str:
+        """Synchronously send a message to Nemotron via llama-server."""
+        request_body = self._build_payload(message, system_instruction)
 
         with httpx.Client(timeout=self.timeout) as client:
             response = client.post(
@@ -209,19 +171,7 @@ class NemotronProvider(BaseLLMProvider):
             response.raise_for_status()
             data = response.json()
 
-        choices = data.get("choices")
-        if not choices:
-            raise ValueError(
-                f"Nemotron response has no 'choices'. Raw response: {data}"
-            )
-
-        content = choices[0].get("message", {}).get("content")
-        if content is None:
-            raise ValueError(
-                f"Nemotron response has no 'content'. Raw response: {data}"
-            )
-
-        return content
+        return self._extract_content(data)
 
     async def health_check(self) -> dict[str, Any]:
         """Probe llama-server endpoint to test if local model is online."""

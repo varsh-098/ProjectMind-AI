@@ -250,6 +250,7 @@ How can I assist your workflow today?`,
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [topKRag, setTopKRag] = useState(2)
+  const [llmProvider, setLlmProvider] = useState('auto') // 'auto' | 'groq' | 'nemotron'
 
   // Drawer states
   const [activeDrawer, setActiveDrawer] = useState(null) // 'files' | 'memory' | 'scorecard' | null
@@ -261,6 +262,8 @@ How can I assist your workflow today?`,
 
   const [memoryStats, setMemoryStats] = useState(null)
   const [memoryFacts, setMemoryFacts] = useState([])
+  const [memoryDecisions, setMemoryDecisions] = useState([])
+  const [memoryTab, setMemoryTab] = useState('all')
   const [memoryQuery, setMemoryQuery] = useState('')
 
   const [scorecardMd, setScorecardMd] = useState('')
@@ -330,12 +333,14 @@ How can I assist your workflow today?`,
       fetchProjectSummary()
     } else if (drawerType === 'memory') {
       try {
-        const [statsRes, factsRes] = await Promise.all([
+        const [statsRes, factsRes, decRes] = await Promise.all([
           fetch(`${API_BASE}/memory`),
           fetch(`${API_BASE}/memory/facts`),
+          fetch(`${API_BASE}/memory/decisions`),
         ])
         if (statsRes.ok) setMemoryStats(await statsRes.json())
         if (factsRes.ok) setMemoryFacts(await factsRes.json())
+        if (decRes && decRes.ok) setMemoryDecisions(await decRes.json())
       } catch (e) {}
     } else if (drawerType === 'scorecard') {
       loadScorecard()
@@ -438,7 +443,7 @@ How can I assist your workflow today?`,
         const res = await fetch(`${API_BASE}/agents/supervisor`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ task: promptToSend, history: recentHistory }),
+          body: JSON.stringify({ task: promptToSend, history: recentHistory, provider: llmProvider }),
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}: ${res.statusText}`)
@@ -489,7 +494,7 @@ How can I assist your workflow today?`,
         const res = await fetch(`${API_BASE}/agents/${agentToUse}/run`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ task: contextualTask, top_k_rag: topKRag }),
+          body: JSON.stringify({ task: contextualTask, top_k_rag: topKRag, provider: llmProvider }),
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}: ${res.statusText}`)
@@ -827,9 +832,53 @@ How can I assist your workflow today?`,
               />
 
               <div className="prompt-actions">
-                <span className="prompt-agent-tag">
-                  Target: <strong>ProjectMind AI</strong>
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span className="prompt-agent-tag">
+                    Target: <strong>ProjectMind AI</strong>
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="LLM Provider Selection"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      padding: '3px',
+                      borderRadius: '8px',
+                      background: 'rgba(255, 255, 255, 0.04)',
+                      border: '1px solid rgba(255, 255, 255, 0.09)',
+                    }}
+                  >
+                    {[
+                      { id: 'auto', label: 'Let Supervisor Choose', title: 'Supervisor picks best model tier + automatic offline failover' },
+                      { id: 'groq', label: 'Groq', title: 'Force Groq Cloud API (qwen/qwen3.8-27b)' },
+                      { id: 'nemotron', label: 'Nemotron', title: 'Force Local Edge Nemotron 4B (127.0.0.1:8082)' },
+                    ].map(opt => {
+                      const active = llmProvider === opt.id
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          title={opt.title}
+                          onClick={() => setLlmProvider(opt.id)}
+                          style={{
+                            padding: '4px 9px',
+                            fontSize: '11px',
+                            fontWeight: active ? 600 : 500,
+                            borderRadius: '6px',
+                            border: active ? '1px solid rgba(167, 139, 250, 0.55)' : '1px solid transparent',
+                            background: active ? 'rgba(167, 139, 250, 0.22)' : 'transparent',
+                            color: active ? '#e9d5ff' : '#9ca3af',
+                            cursor: 'pointer',
+                            transition: 'all 0.15s ease',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
 
                 <button
                   type="submit"
@@ -943,38 +992,106 @@ How can I assist your workflow today?`,
                 <div className="memory-drawer-view">
                   {memoryStats && (
                     <div className="memory-stats-grid">
-                      <div className="memory-stat-card">
+                      <div className="memory-stat-card" onClick={() => setMemoryTab('facts')} style={{ cursor: 'pointer', border: memoryTab === 'facts' ? '1px solid rgba(167, 139, 250, 0.6)' : undefined }}>
                         <span className="memory-stat-val">{memoryStats.total_facts}</span>
                         <span className="memory-stat-lbl">Memory Facts</span>
                       </div>
-                      <div className="memory-stat-card">
+                      <div className="memory-stat-card" onClick={() => setMemoryTab('adrs')} style={{ cursor: 'pointer', border: memoryTab === 'adrs' ? '1px solid rgba(167, 139, 250, 0.6)' : undefined }}>
                         <span className="memory-stat-val">{memoryStats.total_decisions}</span>
                         <span className="memory-stat-lbl">Architectural Decisions</span>
                       </div>
                     </div>
                   )}
 
-                  <div className="drawer-subtitle">PERSISTENT KNOWLEDGE BASE</div>
-                  <div className="memory-facts-list">
-                    {memoryFacts.map((fact, idx) => (
-                      <div key={idx} className="memory-fact-card">
-                        <div className="memory-fact-header">
-                          <span className="memory-fact-key">{fact.key}</span>
-                          <span className="memory-fact-category">{fact.category}</span>
-                        </div>
-                        <p className="memory-fact-value">{fact.value}</p>
-                        {fact.tags && (
-                          <div className="memory-fact-tags">
-                            {fact.tags.map((t, tIdx) => (
-                              <span key={tIdx} className="fact-tag">
-                                #{t}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                  <div className="memory-filter-tabs" style={{ display: 'flex', gap: '6px', marginBottom: '14px' }}>
+                    {[
+                      { id: 'all', label: `All (${(memoryStats?.total_facts || 0) + (memoryStats?.total_decisions || 0)})` },
+                      { id: 'adrs', label: `ADRs (${memoryStats?.total_decisions || memoryDecisions.length || 0})` },
+                      { id: 'facts', label: `Facts (${memoryStats?.total_facts || memoryFacts.length || 0})` },
+                    ].map(t => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setMemoryTab(t.id)}
+                        style={{
+                          padding: '4px 10px',
+                          fontSize: '10px',
+                          borderRadius: '6px',
+                          border: memoryTab === t.id ? '1px solid rgba(167, 139, 250, 0.6)' : '1px solid rgba(255, 255, 255, 0.08)',
+                          background: memoryTab === t.id ? 'rgba(167, 139, 250, 0.18)' : 'rgba(255, 255, 255, 0.03)',
+                          color: memoryTab === t.id ? '#c4a4ff' : '#948fa8',
+                          cursor: 'pointer',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {t.label}
+                      </button>
                     ))}
                   </div>
+
+                  {(memoryTab === 'all' || memoryTab === 'adrs') && (
+                    <div style={{ marginBottom: '20px' }}>
+                      <div className="drawer-subtitle" style={{ color: '#c4a4ff', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span>ARCHITECTURAL DECISION RECORDS (ADRs)</span>
+                      </div>
+                      <div className="memory-facts-list">
+                        {memoryDecisions.map((dec, idx) => (
+                          <div key={idx} className="memory-fact-card" style={{ borderLeft: '3px solid #a78bfa', background: 'rgba(167, 139, 250, 0.04)' }}>
+                            <div className="memory-fact-header">
+                              <span style={{ fontSize: '10px', fontWeight: 700, color: '#a78bfa', padding: '2px 6px', borderRadius: '4px', background: 'rgba(167, 139, 250, 0.15)' }}>
+                                ADR #{dec.id}
+                              </span>
+                              <span className="memory-fact-category" style={{ color: '#34d399' }}>APPROVED</span>
+                            </div>
+                            <h4 style={{ margin: '6px 0 4px', fontSize: '12px', fontWeight: 600, color: '#f3f0ff' }}>{dec.title}</h4>
+                            <p className="memory-fact-value" style={{ color: '#d1cde5', marginBottom: '6px' }}>
+                              <strong style={{ color: '#a5b4fc' }}>Decision:</strong> {dec.description}
+                            </p>
+                            {dec.rationale && (
+                              <p style={{ margin: '0 0 6px', fontSize: '11px', color: '#9ca3af', fontStyle: 'italic', background: 'rgba(0,0,0,0.25)', padding: '6px 8px', borderRadius: '6px' }}>
+                                <strong style={{ color: '#fbbf24', fontStyle: 'normal' }}>Rationale:</strong> {dec.rationale}
+                              </p>
+                            )}
+                            {dec.tags && (
+                              <div className="memory-fact-tags">
+                                {dec.tags.map((t, tIdx) => (
+                                  <span key={tIdx} className="fact-tag" style={{ color: '#a78bfa' }}>
+                                    #{t}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(memoryTab === 'all' || memoryTab === 'facts') && (
+                    <div>
+                      <div className="drawer-subtitle">PERSISTENT KNOWLEDGE BASE (FACTS)</div>
+                      <div className="memory-facts-list">
+                        {memoryFacts.map((fact, idx) => (
+                          <div key={idx} className="memory-fact-card">
+                            <div className="memory-fact-header">
+                              <span className="memory-fact-key">{fact.key}</span>
+                              <span className="memory-fact-category">{fact.category}</span>
+                            </div>
+                            <p className="memory-fact-value">{fact.value}</p>
+                            {fact.tags && (
+                              <div className="memory-fact-tags">
+                                {fact.tags.map((t, tIdx) => (
+                                  <span key={tIdx} className="fact-tag">
+                                    #{t}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
