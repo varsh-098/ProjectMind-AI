@@ -66,13 +66,20 @@ def get_project_tree(subpath: str = "", max_depth: int = 4) -> str:
 
 
 def search_code(
-    query: str,
+    query: Optional[str] = None,
     case_sensitive: bool = False,
     max_matches: int = 50,
+    pattern: Optional[str] = None,
+    keyword: Optional[str] = None,
+    q: Optional[str] = None,
+    **kwargs: Any,
 ) -> list[dict[str, Any]]:
     """Search for a text pattern or symbol across all project files (Grep)."""
+    effective_query = query or pattern or keyword or q or ""
+    if not effective_query:
+        raise ValueError("search_code requires a non-empty 'query' or 'pattern' argument.")
     return _file_manager.search_code(
-        query=query,
+        query=effective_query,
         case_sensitive=case_sensitive,
         max_matches=max_matches,
     )
