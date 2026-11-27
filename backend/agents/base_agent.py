@@ -169,8 +169,8 @@ class BaseAgent:
                     "final_response": (
                         f"⚠️ **Agent Execution Notice:** The AI model could not be reached:\n\n"
                         f"```\n{str(e)}\n```\n\n"
-                        "Please verify your LLM configuration in `.env` (Groq/Gemini API key and model) "
-                        "and ensure internet connectivity."
+                        "Please verify your LLM configuration: ensure `llama-server` is running on port 8082 "
+                        "for local Nemotron, or check your `.env` API key and internet connectivity for Groq/Gemini."
                     ),
                     "success": False,
                     "error": str(e),

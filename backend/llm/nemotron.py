@@ -86,7 +86,9 @@ class NemotronProvider(BaseLLMProvider):
         raw_url = base_url or settings.nemotron_base_url
         self.base_url = raw_url.rstrip("/")
         self.model = model or settings.nemotron_model
-        self.timeout = timeout if timeout is not None else settings.llm_timeout
+        # Local CPU inference can exceed 120s on large RAG prompts; allow up to 240s
+        base_timeout = timeout if timeout is not None else settings.llm_timeout
+        self.timeout = max(base_timeout, 240)
 
         # The endpoint llama-server exposes for chat completions.
         # This is the same path OpenAI uses.
@@ -111,7 +113,7 @@ class NemotronProvider(BaseLLMProvider):
                 {"role": "user", "content": message},
             ],
             "temperature": 0.4,
-            "max_tokens": 1024,
+            "max_tokens": 512,
             "chat_template_kwargs": {"enable_thinking": False},
         }
 
